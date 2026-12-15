@@ -48,16 +48,9 @@ jobs:
           role-to-assume: "arn:aws:iam::994969863268:role/Github-Deploy"
           aws-region: "us-west-2"
 
-      # 6
-      - name: Deploy Lambda
+      # 6. Deploy the zip archive to AWS Lambda via AWS CLI
+      - name: Deploy to AWS Lambda
         run: |
-          if aws lambda get-function --function-name CronLoadLambda 2>/dev/null; then
-            aws lambda update-function-code --function-name CronLoadLambda --zip-file fileb://deployment_package.zip
-          else
-            aws lambda create-function \
-              --function-name CronLoadLambda \
-              --runtime python3.15 \
-              --role arn:aws:iam::994969863268:role/cron-load-lambda-execution-role \
-              --handler lambda_function.lambda_handler \
-              --zip-file fileb://deployment_package.zip
-          fi
+          aws lambda update-function-code \
+            --function-name CronLoadLambda \
+            --zip-file fileb://deployment_package.zip
