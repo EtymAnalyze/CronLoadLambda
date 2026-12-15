@@ -115,9 +115,11 @@ def send_missing_keys_to_sqs(missing_keys: List[Dict[str, Any]]) -> None:
 def lambda_handler(event, context):
     keys = load_keys_from_s3()
     total_keys = len(keys)
+    print(f"Loaded {total_keys} keys")
     total_batches = (total_keys + BATCH_SIZE - 1) // BATCH_SIZE
 
     start_batch = get_last_batch_index()
+    print(f"Starting batch processing from index {start_batch} of {total_batches} total batches.")
     if start_batch >= total_batches:
         print(f"All {total_batches} batches already processed. Nothing to do.")
         return {"status": "complete"}
