@@ -57,7 +57,7 @@ jobs:
             aws lambda create-function \
               --function-name CronLoadLambda \
               --runtime python3.15 \
-              --role ${{ secrets.LAMBDA_ROLE_ARN }} \
+              --role arn:aws:iam::994969863268:role/cron-load-lambda-execution-role \
               --handler lambda_function.lambda_handler \
               --zip-file fileb://deployment_package.zip
           fi
