@@ -30,7 +30,7 @@ ssm = boto3.client("ssm")
 table = dynamodb.Table(DYNAMO_TABLE)
 
 
-def load_keys_from_s3(last_line_read: int) -> List[str]:
+def load_keys_from_s3(last_line_read: int) -> List[Dict[str, Any]]:
     """Download the txt file and parse it into a key list."""
     obj = s3.get_object(Bucket=S3_BUCKET, Key=S3_KEY)
     body = obj["Body"].read().decode("utf-8")
@@ -45,10 +45,10 @@ def load_keys_from_s3(last_line_read: int) -> List[str]:
     end = min(last_line_read + BATCH_SIZE, len(by_line))
 
     for idx in range(last_line_read, end):
-        raw = by_line[idx].strip()
-        if not raw:
+        word = by_line[idx].strip()
+        if not word:
             continue
-        keys.append(json.loads(raw))
+        keys.append({PARTITION_KEY_NAME: word})
     return keys
 
 def get_last_line_index() -> int:
@@ -109,7 +109,7 @@ def send_missing_keys_to_sqs(missing_keys: List[Dict[str, Any]]) -> None:
         entries = [
             {
                 "Id": str(idx),
-                "MessageBody": json.dumps(k),
+                "MessageBody": k[PARTITION_KEY_NAME],
             }
             for idx, k in enumerate(chunk)
         ]
