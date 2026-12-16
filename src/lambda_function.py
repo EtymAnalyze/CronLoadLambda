@@ -17,7 +17,7 @@ SSM_PARAM_NAME = "/etymanalyze/load-progress"   # stores batch index
 SQS_QUEUE_URL = "https://sqs.us-west-2.amazonaws.com/994969863268/FetchEtymologyQueue"
 
 # Primary key attribute names — adjust to match your table schema
-PARTITION_KEY_NAME = "pk"
+PARTITION_KEY_NAME = "word"
 SORT_KEY_NAME = None   # set to None if your table has no sort key
 
 BATCH_SIZE = 100       # DynamoDB BatchGetItem hard limit
