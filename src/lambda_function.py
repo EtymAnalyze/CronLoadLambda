@@ -1,7 +1,7 @@
 import json
 import os
 import time
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Set
 
 import boto3
 
@@ -15,10 +15,6 @@ DYNAMO_TABLE = "merriam-webster-etymologies"
 SSM_PARAM_NAME = "/etymanalyze/load-progress"   # stores batch index
 
 SQS_QUEUE_URL = "https://sqs.us-west-2.amazonaws.com/994969863268/FetchEtymologyQueue"
-
-# How many BatchGetItem calls (batches of 100 keys) to process per day.
-# Tune this to respect your external rate limit.
-BATCHES_PER_RUN = int(os.environ.get("BATCHES_PER_RUN", "2"))
 
 # Primary key attribute names — adjust to match your table schema
 PARTITION_KEY_NAME = "pk"
@@ -34,20 +30,28 @@ ssm = boto3.client("ssm")
 table = dynamodb.Table(DYNAMO_TABLE)
 
 
-def load_keys_from_s3() -> List[Dict[str, Any]]:
-    """Download the txt file and parse it into key dicts."""
+def load_keys_from_s3(last_line_read: int) -> List[str]:
+    """Download the txt file and parse it into a key list."""
     obj = s3.get_object(Bucket=S3_BUCKET, Key=S3_KEY)
     body = obj["Body"].read().decode("utf-8")
 
+    by_line = body.splitlines()
+
     keys = []
-    for line in body.splitlines():
-        line = line.strip()
-        if not line:
+
+    # skip lines before last_line_read
+    # then load the next BATCH_SIZE lines
+
+    end = min(last_line_read + BATCH_SIZE, len(by_line))
+
+    for idx in range(last_line_read, end):
+        raw = by_line[idx].strip()
+        if not raw:
             continue
-        keys.append({PARTITION_KEY_NAME: line})
+        keys.append(json.loads(raw))
     return keys
 
-def get_last_batch_index() -> int:
+def get_last_line_index() -> int:
     try:
         resp = ssm.get_parameter(Name=SSM_PARAM_NAME)
         return int(resp["Parameter"]["Value"])
@@ -55,7 +59,7 @@ def get_last_batch_index() -> int:
         return 0
 
 
-def save_last_batch_index(index: int) -> None:
+def save_last_line_index(index: int) -> None:
     ssm.put_parameter(
         Name=SSM_PARAM_NAME,
         Value=str(index),
@@ -113,45 +117,33 @@ def send_missing_keys_to_sqs(missing_keys: List[Dict[str, Any]]) -> None:
 
 
 def lambda_handler(event, context):
-    keys = load_keys_from_s3()
-    total_keys = len(keys)
-    print(f"Loaded {total_keys} keys")
-    total_batches = (total_keys + BATCH_SIZE - 1) // BATCH_SIZE
+    # SSM now stores the line index, not the batch index
+    start_line = get_last_line_index()
 
-    start_batch = get_last_batch_index()
-    print(f"Starting batch processing from index {start_batch} of {total_batches} total batches.")
-    if start_batch >= total_batches:
-        print(f"All {total_batches} batches already processed. Nothing to do.")
+    print(f"Starting load from line index: {start_line}")
+
+    keys = load_keys_from_s3(start_line)
+    print(f"Loaded {len(keys)} keys starting at line {start_line}")
+
+    if not keys:
+        print("No more keys to process. Done.")
         return {"status": "complete"}
 
-    end_batch = min(start_batch + BATCHES_PER_RUN, total_batches)
-    print(
-        f"Processing batches {start_batch}..{end_batch - 1} "
-        f"of {total_batches}"
-    )
+    found_items = batch_get_with_retry(keys)
+    found_set: Set[tuple] = {key_tuple(it) for it in found_items}
 
-    total_missing = 0
-    for batch_idx in range(start_batch, end_batch):
-        start = batch_idx * BATCH_SIZE
-        end = min(start + BATCH_SIZE, total_keys)
-        batch_keys = keys[start:end]
+    missing = [k for k in keys if key_tuple(k) not in found_set]
+    if missing:
+        send_missing_keys_to_sqs(missing)
 
-        found_items = batch_get_with_retry(batch_keys)
-        found_set: Set[tuple] = {key_tuple(it) for it in found_items}
-
-        missing = [k for k in batch_keys if key_tuple(k) not in found_set]
-
-        if missing:
-            send_missing_keys_to_sqs(missing)
-            total_missing += len(missing)
-
-        # Advance checkpoint only after the batch fully succeeded
-        save_last_batch_index(batch_idx + 1)
+    # Advance checkpoint by the number of lines consumed.
+    # Use len(keys) only if there are no blank lines; otherwise track line count.
+    next_line = start_line + BATCH_SIZE
+    save_last_line_index(next_line)
 
     return {
         "status": "ok",
-        "batches_processed": end_batch - start_batch,
-        "missing_keys_sent": total_missing,
-        "next_batch_index": end_batch,
-        "total_batches": total_batches,
+        "keys_loaded": len(keys),
+        "missing_keys_sent": len(missing),
+        "next_line_index": next_line,
     }
